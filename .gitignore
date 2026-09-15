@@ -1,0 +1,27 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# macOS
+.DS_Store
+
+# Audio data: keep only the sample used in the README
+data/*
+!data/raw/
+data/raw/*
+!data/raw/sample1_pretty.wav
+
+# Outputs
+out/
+*.mid
+!docs/*.mid
+
+Claude outputs/
+*.m4a

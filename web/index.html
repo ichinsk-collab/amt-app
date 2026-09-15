@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%8E%BA%3C/text%3E%3C/svg%3E">
+<title>AMT app — 単旋律の自動採譜</title>
+<style>
+  :root{
+    --bg:#11131a; --panel:#181b24; --line:#262b38; --fg:#e6e9f0;
+    --muted:#8b93a7; --accent:#6ea8fe; --accent-dim:#3d6bb3; --ok:#4ade80;
+    color-scheme: dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:32px 16px 64px}
+  header{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:24px}
+  h1{font-size:20px;margin:0 0 4px}
+  header p{margin:0;color:var(--muted);font-size:13px}
+  .drop{display:block;border:1.5px dashed var(--line);border-radius:10px;padding:32px 16px;text-align:center;
+    background:var(--panel);cursor:pointer;transition:border-color .15s,background .15s}
+  .drop:hover,.drop.over{border-color:var(--accent);background:#1b2030}
+  .drop strong{color:var(--accent)}
+  .drop small{display:block;color:var(--muted);margin-top:6px}
+  input[type=file]{display:none}
+  .status{margin-top:16px;color:var(--muted);min-height:22px;font-size:13px}
+  .status.err{color:#f87171}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    margin-top:20px;overflow:hidden}
+  .panel h2{font-size:13px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line);
+    color:var(--muted);font-weight:600;letter-spacing:.04em}
+  .body{padding:16px}
+  .stats{display:flex;flex-wrap:wrap;gap:24px;margin-bottom:16px}
+  .stat .k{color:var(--muted);font-size:11px;letter-spacing:.06em}
+  .stat .v{font-size:20px;font-variant-numeric:tabular-nums}
+  canvas{width:100%;display:block;border-radius:6px;background:#0d0f15}
+  .controls{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
+  button{font:inherit;padding:8px 16px;border-radius:7px;border:1px solid var(--line);
+    background:#222836;color:var(--fg);cursor:pointer}
+  button:hover{border-color:var(--accent-dim)}
+  button.primary{background:var(--accent-dim);border-color:var(--accent-dim)}
+  button:disabled{opacity:.45;cursor:default}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+  th,td{text-align:right;padding:5px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:500;font-size:11px;letter-spacing:.05em}
+  td.name,th.name{text-align:left;font-weight:600}
+  .scroll{max-height:280px;overflow:auto}
+  footer{margin-top:32px;color:var(--muted);font-size:12px}
+  code{background:#0d0f15;padding:1px 5px;border-radius:4px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>AMT app — 単旋律の自動採譜</h1>
+    <p>音声ファイルをアップロードすると、pYIN で f0 を推定し、note 列と MIDI に変換する。</p>
+  </header>
+
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept=".wav,.flac,.ogg,.mp3,audio/*">
+    <strong>ファイルを選択</strong>、またはここにドラッグ＆ドロップ
+    <small>WAV / FLAC / OGG / MP3（m4a は非対応）・単旋律・20 MB まで</small>
+  </label>
+  <div class="status" id="status"></div>
+
+  <div class="panel" id="result" hidden>
+    <h2>TRANSCRIPTION</h2>
+    <div class="body">
+      <div class="stats">
+        <div class="stat"><div class="k">NOTES</div><div class="v" id="s-notes">–</div></div>
+        <div class="stat"><div class="k">DURATION</div><div class="v" id="s-dur">–</div></div>
+        <div class="stat"><div class="k">ANALYSIS TIME</div><div class="v" id="s-el">–</div></div>
+        <div class="stat"><div class="k">RANGE</div><div class="v" id="s-range">–</div></div>
+      </div>
+      <canvas id="roll" height="340"></canvas>
+      <div class="controls">
+        <button id="play" class="primary">▶ 再生</button>
+        <button id="dl">MIDI をダウンロード</button>
+        <span class="k" id="time" style="color:var(--muted);font-variant-numeric:tabular-nums"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" id="tablePanel" hidden>
+    <h2>NOTE EVENTS</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th class="name">note</th><th>MIDI</th><th>start (s)</th>
+          <th>end (s)</th><th>dur (s)</th><th>conf</th>
+        </tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer>
+    pYIN (Mauch &amp; Dixon, 2014) → median filter → semitone quantisation → run-length segmentation.
+    単音のみ対応。多重音の分離は行わない。
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const drop = $('drop'), fileInput = $('file'), statusEl = $('status');
+const canvas = $('roll'), ctx = canvas.getContext('2d');
+let notes = [], duration = 0, audio = null, midiB64 = null, raf = null;
+
+['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => {
+  ev.preventDefault(); drop.classList.add('over');
+}));
+['dragleave','drop'].forEach(e => drop.addEventListener(e, ev => {
+  ev.preventDefault(); drop.classList.remove('over');
+}));
+drop.addEventListener('drop', ev => {
+  const f = ev.dataTransfer.files[0];
+  if (f) upload(f);
+});
+fileInput.addEventListener('change', () => {
+  if (fileInput.files[0]) upload(fileInput.files[0]);
+});
+
+async function upload(file) {
+  statusEl.className = 'status';
+  statusEl.textContent = `解析中: ${file.name} …`;
+  $('result').hidden = true; $('tablePanel').hidden = true;
+  stopPlayback();
+
+  const fd = new FormData();
+  fd.append('file', file);
+  const t0 = performance.now();
+  try {
+    const res = await fetch('/api/transcribe', { method: 'POST', body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(err.detail || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    notes = data.notes; duration = data.duration; midiB64 = data.midi_base64;
+
+    if (audio) URL.revokeObjectURL(audio.src);
+    audio = new Audio(URL.createObjectURL(file));
+    audio.addEventListener('ended', stopPlayback);
+
+    render(data, (performance.now() - t0) / 1000);
+    statusEl.textContent = `${file.name} — 完了`;
+  } catch (e) {
+    statusEl.className = 'status err';
+    statusEl.textContent = `エラー: ${e.message}`;
+  }
+}
+
+function render(data, wall) {
+  $('result').hidden = false; $('tablePanel').hidden = false;
+  $('s-notes').textContent = data.note_count;
+  $('s-dur').textContent = data.duration.toFixed(2) + ' s';
+  $('s-el').textContent = data.elapsed.toFixed(2) + ' s';
+  if (notes.length) {
+    const lo = notes.reduce((a, n) => Math.min(a, n.pitch), 127);
+    const hi = notes.reduce((a, n) => Math.max(a, n.pitch), 0);
+    const nm = (p) => notes.find(n => n.pitch === p).name;
+    $('s-range').textContent = `${nm(lo)}–${nm(hi)}`;
+  } else {
+    $('s-range').textContent = '–';
+  }
+
+  $('tbody').innerHTML = notes.map(n => `<tr>
+    <td class="name">${n.name}</td><td>${n.pitch}</td>
+    <td>${n.start.toFixed(3)}</td><td>${n.end.toFixed(3)}</td>
+    <td>${n.duration.toFixed(3)}</td><td>${n.confidence.toFixed(2)}</td></tr>`).join('');
+
+  drawRoll(0);
+}
+
+function drawRoll(playhead) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = 340;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  canvas.style.height = h + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const padL = 46, padR = 12, padT = 12, padB = 26;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  if (!notes.length) return;
+
+  let lo = notes.reduce((a, n) => Math.min(a, n.pitch), 127) - 2;
+  let hi = notes.reduce((a, n) => Math.max(a, n.pitch), 0) + 2;
+  if (hi - lo < 12) { const c = (hi + lo) / 2; lo = Math.round(c - 6); hi = Math.round(c + 6); }
+  const rows = hi - lo + 1;
+  const rowH = plotH / rows;
+  const x = (t) => padL + (t / duration) * plotW;
+  const y = (p) => padT + (hi - p) * rowH;
+  const BLACK = [1, 3, 6, 8, 10];
+
+  // Keyboard rows.
+  for (let p = lo; p <= hi; p++) {
+    const isBlack = BLACK.includes(((p % 12) + 12) % 12);
+    ctx.fillStyle = isBlack ? '#12151d' : '#171b25';
+    ctx.fillRect(padL, y(p), plotW, rowH);
+    if (p % 12 === 0) { // C
+      ctx.fillStyle = '#8b93a7';
+      ctx.font = '10px ui-monospace,SFMono-Regular,Menlo,monospace';
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.fillText('C' + (Math.floor(p / 12) - 1), padL - 6, y(p) + rowH / 2);
+      ctx.strokeStyle = '#262b38'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, y(p) + rowH); ctx.lineTo(w - padR, y(p) + rowH); ctx.stroke();
+    }
+  }
+
+  // Time grid, one line per second.
+  ctx.strokeStyle = '#222736'; ctx.fillStyle = '#8b93a7';
+  ctx.font = '10px ui-monospace,SFMono-Regular,Menlo,monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (let t = 0; t <= duration; t += 1) {
+    ctx.beginPath(); ctx.moveTo(x(t), padT); ctx.lineTo(x(t), padT + plotH); ctx.stroke();
+    ctx.fillText(t + 's', x(t), padT + plotH + 6);
+  }
+
+  // Notes, opacity carrying confidence.
+  notes.forEach(n => {
+    const nx = x(n.start), nw = Math.max(2, x(n.end) - x(n.start));
+    const ny = y(n.pitch) + 1, nh = Math.max(3, rowH - 2);
+    ctx.fillStyle = `rgba(110,168,254,${0.35 + 0.6 * n.confidence})`;
+    ctx.beginPath(); ctx.roundRect(nx, ny, nw, nh, 2); ctx.fill();
+    if (nw > 24 && nh >= 10) {
+      ctx.fillStyle = '#0d0f15';
+      ctx.font = '9px ui-monospace,SFMono-Regular,Menlo,monospace';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(n.name, nx + 4, ny + nh / 2);
+    }
+  });
+
+  if (playhead > 0) {
+    ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x(playhead), padT); ctx.lineTo(x(playhead), padT + plotH); ctx.stroke();
+  }
+}
+
+$('play').addEventListener('click', () => {
+  if (!audio) return;
+  if (audio.paused) {
+    audio.play();
+    $('play').textContent = '■ 停止';
+    const tick = () => {
+      drawRoll(audio.currentTime);
+      $('time').textContent = audio.currentTime.toFixed(2) + ' / ' + duration.toFixed(2) + ' s';
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+  } else {
+    stopPlayback();
+  }
+});
+
+function stopPlayback() {
+  if (raf) cancelAnimationFrame(raf), raf = null;
+  if (audio) { audio.pause(); audio.currentTime = 0; }
+  $('play').textContent = '▶ 再生';
+  $('time').textContent = '';
+  if (notes.length) drawRoll(0);
+}
+
+$('dl').addEventListener('click', () => {
+  if (!midiB64) return;
+  const bin = atob(midiB64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([buf], { type: 'audio/midi' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = 'transcription.mid';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+window.addEventListener('resize', () => { if (notes.length) drawRoll(audio && !audio.paused ? audio.currentTime : 0); });
+</script>
+</body>
+</html>
