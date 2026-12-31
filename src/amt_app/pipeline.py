@@ -9,6 +9,7 @@ from pathlib import Path
 from .audio import DEFAULT_SR, load_audio
 from .f0 import FMAX, FMIN, HOP_LENGTH, estimate_f0
 from .notes import Note, f0_to_notes
+from .onset import silence_onsets
 
 
 @dataclass
@@ -41,6 +42,7 @@ def transcribe(
     started = time.perf_counter()
     y, sr_out = load_audio(source, sr=sr)
     res = estimate_f0(y, sr_out, fmin=fmin, fmax=fmax, hop_length=hop_length)
+    split_times = silence_onsets(y, sr_out)
     notes = f0_to_notes(
         res.f0,
         res.voiced_flag,
@@ -48,6 +50,7 @@ def transcribe(
         res.times,
         min_duration=min_duration,
         min_confidence=min_confidence,
+        split_times=split_times,
     )
     return TranscriptionResult(
         notes=notes,
