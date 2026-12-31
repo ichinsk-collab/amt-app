@@ -96,3 +96,43 @@ SuperFlux を実装して合成音で測った結果:
 - 無音のないレガート連打（舌だけ切る、音量が落ちない連打）は、RMS に谷が出ないので分割できない。
   SuperFlux 補助でも合成音では安定しなかった。今回のスコープ外だが、限界として明示する。
 - 強い減衰や息継ぎで音の途中の音量が -40 dB を割ると、1 音が過分割されうる。実録音で要確認。
+
+---
+
+## フェーズ 3: C+D 量子化と MIDI 出力（2026-12-31）
+
+承認手法: C-1 円周平均で位相 t0 を推定、D-1 最近傍丸めで grid 割り当て。退避口（C-3 trimmed、
+D-2 Bayes）を関数引数で用意。
+
+実装:
+- `meter.py`: `Meter`（bpm/拍子/開始位置/q）と検証（bpm>0、分母は 2 冪）。`MeterError`。
+- `grid.py`: `estimate_t0`（residual を角度に写し scipy.circmean、method で C-3 退避）、
+  `assign_grid`（最近傍丸め、method で D-2 退避）、`quantize_notes`（t0 推定→スナップ→衝突解決→
+  最小音価除去）、`QuantizedNote`（k_start/k_end/k_length）。
+- `midi.py`: `quantized_notes_to_midi`（set_tempo + time_signature、tick = round(480/q)*k）。
+  既存の秒ベース経路は後方互換で残す。
+- `pipeline.py`: `meter` を渡すと量子化結果（quantized, t0）を付加。未指定なら従来どおり（A6）。
+
+受け入れ条件（合成音）:
+
+| 条件 | 内容 | 結果 |
+|---|---|---|
+| A1 | 16 分音階 80/100/120/140 BPM 完全一致 | 全 BPM で grid tuple 一致 |
+| A3 | ±20ms 揺れ + 任意オフセットで割当不変 | 相対割当が 50 試行すべて不変 |
+| A4 | MIDI に入力 tempo/time_signature | 132 BPM・3/4 を書き込み確認 |
+| A6 | BPM 未入力で量子化しない（後方互換） | quantized=None を確認 |
+
+テスト 31 件通過（+量子化 7）。記録: `eval/results_cd_quantize.json`。
+
+### t0 の整数分オフセット不定性（口述の要点）
+
+A3 で「絶対 grid index」は t0 の整数分だけずれうる（offset が grid 間隔に近いと全体が 1 step ずれる）。
+これはバグではなく、circular mean が residual（余り）からしか t0 を推定できないための原理的制約で、
+R3.3「録音開始のずれと奏者のずれは分離できない」と同根。したがって A3 は「相対的な割り当て（音符間の
+k 差分と音価列）の不変」で検証する。絶対小節位置はユーザー入力の開始位置（start_beat）で与える。
+
+### この手法の失敗ケース（口述用）
+
+- 演奏ゆらぎが grid 間隔の半分を超えると、隣の grid 点に落ちて音価を誤る。円周平均は外れ値に弱く、
+  抜けの悪いアタックや音を外した onset が混じると t0 が引っ張られる → 退避 C-3（trimmed）。
+- 全拍 q=4 固定。3 連符は今回未対応（Grid は拍ごとに q を変えられる口を残す設計）。
