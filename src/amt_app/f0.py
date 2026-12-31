@@ -15,10 +15,12 @@ import numpy as np
 FMIN = 150.0
 FMAX = 1100.0
 
-#: 512 samples at 22.05 kHz = 23.2 ms per frame. Fine enough that note
-#: onsets land within about one 16th note at 120 BPM, coarse enough that
-#: a 10 s clip is analysed in a couple of seconds.
-HOP_LENGTH = 512
+#: 256 samples at 22.05 kHz = 11.6 ms per frame. At 512 (23.2 ms) a fast
+#: 16th-note run loses notes above ~160 BPM because only ~3 frames fall
+#: inside each note; halving the hop (~6 frames per note) recovers the
+#: run up to at least 200 BPM on synthetic scales. The cost is twice as
+#: many frames, which is acceptable for short monophonic clips.
+HOP_LENGTH = 256
 
 
 @dataclass
