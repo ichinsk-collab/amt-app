@@ -67,6 +67,7 @@ def f0_to_notes(
     min_duration: float = 0.05,
     merge_gap: float = 0.03,
     min_confidence: float = 0.3,
+    split_times: np.ndarray | None = None,
 ) -> list[Note]:
     """Convert a frame-wise f0 contour into discrete note events.
 
@@ -87,6 +88,13 @@ def f0_to_notes(
 
     Vibrato is handled implicitly: a semitone is 100 cents wide, and
     trumpet vibrato rarely exceeds +/- 40 cents, so rounding absorbs it.
+
+    ``split_times`` (seconds) force a note boundary even when the pitch
+    does not change: these come from energy-based silence detection and
+    are how repeated same-pitch notes get separated. A split time only
+    takes effect at a frame where the pitch is already changing or where
+    the contour is voiced on both sides, so it never invents a note out
+    of silence.
     """
     midi_float = np.full(f0.shape, np.nan, dtype=float)
     voiced = voiced_flag & np.isfinite(f0)
@@ -97,11 +105,19 @@ def f0_to_notes(
 
     frame_period = float(np.median(np.diff(times))) if len(times) > 1 else 0.0
 
+    # Frame indices at which an energy-based onset forces a new note.
+    split_idx: set[int] = set()
+    if split_times is not None and len(times) > 0:
+        for t in split_times:
+            j = int(np.searchsorted(times, t))
+            if 0 < j < len(pitches):
+                split_idx.add(j)
+
     raw: list[tuple[int, int, int]] = []  # (pitch, start_idx, end_idx_exclusive)
     current = -1
     start_idx = 0
     for i, p in enumerate(pitches):
-        if p != current:
+        if p != current or i in split_idx:
             if current >= 0:
                 raw.append((current, start_idx, i))
             current = p
@@ -114,7 +130,9 @@ def f0_to_notes(
         if merged:
             p_prev, s_prev, e_prev = merged[-1]
             gap = (s - e_prev) * frame_period
-            if p_prev == pitch and gap <= merge_gap:
+            # Do not merge across a forced split, even if the pitch matches.
+            crosses_split = any(e_prev <= j <= s for j in split_idx)
+            if p_prev == pitch and gap <= merge_gap and not crosses_split:
                 merged[-1] = (p_prev, s_prev, e)
                 continue
         merged.append((pitch, s, e))
