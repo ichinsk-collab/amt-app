@@ -22,6 +22,7 @@ dependencies = [
 dev = [
     "pytest>=8.4",
     "ruff>=0.13",
+    "mir_eval>=0.8",
 ]
 
 [project.scripts]
@@ -33,6 +34,9 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The eval/ harness lives at the repo root (dev-only, not shipped in the
+# package), so add the root to the import path for its tests.
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
