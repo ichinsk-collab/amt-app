@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .f0 import FMAX, FMIN
+from .f0 import FMAX, FMIN, HOP_LENGTH
 from .midi import notes_to_midi
 from .pipeline import transcribe
 
@@ -19,6 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--output", type=Path, help="output .mid path")
     parser.add_argument("--fmin", type=float, default=FMIN)
     parser.add_argument("--fmax", type=float, default=FMAX)
+    parser.add_argument("--hop-length", type=int, default=HOP_LENGTH)
     parser.add_argument("--min-duration", type=float, default=0.05)
     parser.add_argument("--min-confidence", type=float, default=0.3)
     args = parser.parse_args(argv)
@@ -27,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
         args.input,
         fmin=args.fmin,
         fmax=args.fmax,
+        hop_length=args.hop_length,
         min_duration=args.min_duration,
         min_confidence=args.min_confidence,
     )
