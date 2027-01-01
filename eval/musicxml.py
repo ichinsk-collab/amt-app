@@ -38,15 +38,31 @@ _TYPE_BY_STEPS = {
 }
 
 
+#: Which step/alter pairs the key signature already implies, so we do not
+#: print a redundant accidental on them. Keyed by fifths count.
+_KEY_ALTERS = {
+    # flats: Bb, Eb, Ab, Db, Gb, Cb, Fb  (order of flats: B E A D G C F)
+    -1: {("B", -1)},
+    -2: {("B", -1), ("E", -1)},
+    -3: {("B", -1), ("E", -1), ("A", -1)},
+    -4: {("B", -1), ("E", -1), ("A", -1), ("D", -1)},
+    # sharps: F#, C#, G#, D#, A#, E#, B#  (order of sharps: F C G D A E B)
+    1: {("F", 1)},
+    2: {("F", 1), ("C", 1)},
+    3: {("F", 1), ("C", 1), ("G", 1)},
+    4: {("F", 1), ("C", 1), ("G", 1), ("D", 1)},
+    0: set(),
+}
+
+_ACCID_NAME = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
+
+
 def _spell(midi: int, fifths: int) -> tuple[str, int, int]:
     """Return (step, alter, octave) for a MIDI number, spelled to match the
     key signature. Flat keys (fifths < 0) spell black keys as flats; sharp
     or neutral keys spell them as sharps."""
     pc = midi % 12
     step, alter = (_FLAT_SPELL if fifths < 0 else _SHARP_SPELL)[pc]
-    # Octave must follow the spelled step: e.g. Cb belongs to the octave
-    # below its MIDI octave, B# to the one above. None of our spellings
-    # cross that boundary (no Cb/B#), so the plain MIDI octave is correct.
     octave = midi // 12 - 1
     return step, alter, octave
 
@@ -54,10 +70,20 @@ def _spell(midi: int, fifths: int) -> tuple[str, int, int]:
 def _pitch_xml(midi: int, fifths: int) -> str:
     step, alter, octave = _spell(midi, fifths)
     alter_xml = f"<alter>{alter}</alter>" if alter else ""
-    # The step/alter/octave must be wrapped in <pitch>; without it a reader
-    # ignores the pitch and falls back to a default (verovio drew every note
-    # as E).
-    return f"<pitch><step>{step}</step>{alter_xml}<octave>{octave}</octave></pitch>"
+    # <alter> sets the sounding pitch; the *printed* accidental needs a
+    # separate <accidental> element, otherwise verovio leaves the accidental
+    # placeholder empty and the sign is not drawn. Only print an accidental
+    # when the key signature does not already imply this step/alter: a note
+    # that is altered but covered by the key prints nothing; a natural that
+    # cancels a key accidental prints a natural sign.
+    key_alters = _KEY_ALTERS.get(fifths, set())
+    key_alter_for_step = {s: a for (s, a) in key_alters}
+    implied = key_alter_for_step.get(step, 0)
+    accidental = ""
+    if alter != implied:
+        accidental = f"<accidental>{_ACCID_NAME[alter]}</accidental>"
+    pitch = f"<pitch><step>{step}</step>{alter_xml}<octave>{octave}</octave></pitch>"
+    return pitch, accidental
 
 
 def _decompose(steps: int) -> list[int]:
@@ -88,13 +114,18 @@ def _note_xml(midi: int | None, steps: int, fifths: int, *,
             if tie_to or not last:
                 ties += '<tie type="start"/>'
                 notations.append('<tied type="start"/>')
-        body = ("<rest/>" if midi is None else _pitch_xml(midi, fifths))
+        if midi is None:
+            body, accidental = "<rest/>", ""
+        else:
+            body, accidental = _pitch_xml(midi, fifths)
         note_type = _TYPE_BY_STEPS.get(figure, "16th")
         notat_xml = (f"<notations>{''.join(notations)}</notations>"
                      if notations else "")
+        # MusicXML element order: pitch/rest, duration, tie, type,
+        # accidental, notations.
         parts.append(
             f"<note>{body}<duration>{figure}</duration>{ties}"
-            f"<type>{note_type}</type>{notat_xml}</note>"
+            f"<type>{note_type}</type>{accidental}{notat_xml}</note>"
         )
     return "".join(parts)
 

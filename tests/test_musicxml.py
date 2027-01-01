@@ -58,3 +58,18 @@ def test_rest_fills_gap():
     notes = [QuantizedNote(60, 0, 4, 0.9), QuantizedNote(62, 8, 12, 0.9)]
     xml = quantized_to_musicxml(notes, M)
     assert "<rest/>" in xml
+
+
+def test_accidental_printed_for_out_of_key_note():
+    # In Eb major (fifths=-3), a natural E (MIDI 64) is out of key and must
+    # carry a printed <accidental>natural</accidental>, or the sign vanishes.
+    xml = quantized_to_musicxml([QuantizedNote(64, 0, 4, 0.9)], M, fifths=-3)
+    assert "<accidental>natural</accidental>" in xml
+
+
+def test_no_redundant_accidental_for_in_key_note():
+    # Bb (MIDI 70) is in Eb major; it must NOT print a redundant accidental.
+    xml = quantized_to_musicxml([QuantizedNote(70, 0, 4, 0.9)], M, fifths=-3)
+    assert "<accidental>" not in xml
+    # but the sounding alter is still present
+    assert "<alter>-1</alter>" in xml

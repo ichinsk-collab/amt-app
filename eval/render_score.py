@@ -34,7 +34,13 @@ def _ref_to_quantized(ref: Reference, meter: Meter) -> list[QuantizedNote]:
 
 def _svg(xml: str, out: Path) -> None:
     tk = verovio.toolkit()
-    tk.setOptions({"pageWidth": 2200, "scale": 40, "adjustPageHeight": True})
+    tk.setOptions({
+        "pageWidth": 2200, "scale": 40, "adjustPageHeight": True,
+        # Embed the music-font glyphs in the SVG. Without this, verovio emits
+        # empty <g class="accid"/> placeholders that reference an external
+        # font, so accidentals vanish in browsers and in cairosvg.
+        "svgTextEmbedFont": True,
+    })
     tk.loadData(xml)
     svg = tk.renderToSVG(1)
     out.write_text(svg, encoding="utf-8")
