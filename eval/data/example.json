@@ -1,0 +1,13 @@
+{
+  "audio": "example.wav",
+  "bpm": 120.0,
+  "time_signature": [4, 4],
+  "start_beat": 0.0,
+  "q": 4,
+  "notes": [
+    {"pitch": 60, "start": 0.0, "duration": 0.5},
+    {"pitch": 62, "start": 0.5, "duration": 0.5},
+    {"pitch": 64, "start": 1.0, "duration": 0.5},
+    {"pitch": 65, "start": 1.5, "duration": 0.5}
+  ]
+}

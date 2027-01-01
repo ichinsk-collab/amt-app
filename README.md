@@ -14,18 +14,16 @@ data/raw/sample1_pretty.wav  (9.49 s, analysed in 1.45 s)
 12 notes
   start     end    dur  pitch name  conf
   0.395   1.161  0.766     62 D4    0.74
-  1.161   2.577  1.416     69 A4    0.89
-  2.577   3.204  0.627     67 G4    0.91
-  3.204   3.576  0.372     65 F4    0.82
-  3.576   4.505  0.929     67 G4    0.91
-  4.528   5.317  0.789     72 C5    0.82
-  5.341   5.596  0.255     70 A♯4   0.78
-  5.596   5.828  0.232     69 A4    0.76
-  5.828   6.084  0.255     67 G4    0.75
-  6.084   6.316  0.232     65 F4    0.69
-  6.316   6.594  0.279     64 E4    0.82
-  6.618   8.475  1.858     62 D4    0.89
+  ...
+wrote data/raw/sample1_pretty.mid
+```
 
+BPM を与えると、note をリズム grid に量子化し、テンポと拍子記号を書き込んだ MIDI を出力する。
+
+```
+$ uv run amt-app data/raw/sample1_pretty.wav --bpm 120 --time-signature 4/4
+...
+quantised at 120 BPM 4/4 (t0=0.074s)
 wrote data/raw/sample1_pretty.mid
 ```
 
@@ -33,7 +31,8 @@ wrote data/raw/sample1_pretty.mid
 
 ```bash
 uv sync                                     # 依存関係の解決
-uv run amt-app data/raw/sample1_pretty.wav  # CLI
+uv run amt-app data/raw/sample1_pretty.wav  # CLI（量子化なし）
+uv run amt-app in.wav --bpm 120 --time-signature 4/4  # CLI（量子化あり）
 uv run uvicorn amt_app.api:app --reload     # Web UI -> http://127.0.0.1:8000
 uv run pytest                               # テスト
 ```
@@ -45,14 +44,29 @@ afconvert -f WAVE -d LEI16 input.m4a output.wav   # macOS 標準
 ffmpeg -i input.m4a -ac 1 output.wav              # ffmpeg
 ```
 
+### リズム量子化の入力
+
+| 入力 | CLI | 既定 | 意味 |
+|---|---|---|---|
+| BPM | `--bpm` | なし | 四分音符の BPM。指定すると量子化が有効になる |
+| 拍子 | `--time-signature` | `4/4` | 分母は 2 の冪 |
+| 開始位置 | `--start-beat` | `0` | 最初の音が小節の何拍目から始まるか（アウフタクト） |
+| 分割数 | `--subdivisions` | `4` | 1 拍の grid 分割数（4 = 16 分音符 grid） |
+
+BPM を与えない場合は量子化せず、従来どおり絶対時刻の note 列と MIDI を出力する。奏者はクリックを
+イヤホンで聴きながら吹き、BPM を入力として与える運用を想定している（テンポ・拍子の自動推定は行わない）。
+
 ## 処理パイプライン
 
 ```
-audio ──▶ load ──▶ pYIN ──▶ median filter ──▶ semitone ──▶ run-length ──▶ Note[] ──▶ MIDI
-          22 kHz   f0 (Hz)   (7 frames)       quantise    segmentation
-                   + voicing                                  ├ merge gaps < 30 ms
-                     prob                                     ├ drop < 50 ms
-                                                              └ drop conf < 0.3
+audio ─▶ load (22.05 kHz) ─▶ pYIN (hop=256) ─▶ median filter ─▶ semitone ─▶ run-length ─┐
+                          └▶ RMS silence onset ──────────────────────────── split ──────┤
+                                                                                         ▼
+                                                              Note[] (秒ベース)
+                                                                   │ BPM 入力あり
+                                                                   ▼
+                                    t0 推定 (circular mean) ─▶ grid 割り当て (最近傍) ─▶ MIDI
+                                                              (tempo + time_signature)
 ```
 
 各段の設計判断を以下に述べる。
@@ -67,67 +81,75 @@ YIN は各フレームで自己相関に基づく difference function を計算�
 
 pYIN (Mauch & Dixon, 2014) は候補周期に対する確率分布を保持し、HMM で最尤系列を復号する。時間方向の連続性が制約として働くため、フレーム単独では曖昧な箇所も前後の文脈で決定される。この時間的平滑化が、トランペット音に対する頑健性の根拠である。
 
-深層学習ベースの手法 (CREPE, Basic Pitch 等) も候補であったが、以下の理由で初期実装からは外した。
-
-- 推論に GPU ないし数百 MB のモデル重みを要し、デプロイの制約が大きい
-- 単旋律という限定条件下では pYIN の精度で実用に足る
-- 内部の動作を説明できない構成要素を採用しない、という方針を取っている
-
-`f0.py` の `estimate_f0` は `F0Result` を返す独立した関数であり、この層のみを差し替えれば下流に影響なく推定器を交換できる設計としてある。
+CREPE・PESTO・SwiftF0 といった学習ベースの f0 推定器も候補として比較した。今回 pYIN を継続した理由は、(1) 追加依存がゼロで CPU のみで動く、(2) 内部を辿って動作を説明できる、(3) 後述のとおり速い音符の取りこぼしが hop の変更で解決でき、推定器を替える必要がなかった、の 3 点である。PESTO も軽量であり、軽量性だけでは pYIN との差はつかない。学習ベースへの差し替えは、実録音で精度不足が確認された場合の選択肢として残している。
 
 ### 3. 探索範囲 `fmin=150, fmax=1100`
 
 B♭ トランペットの実音域は概ね E3 (164.8 Hz) から B♭5 (932.3 Hz) である。探索範囲をこの帯域に限定することが、オクターブエラーに対する最も効果的な防御となる。範囲外に候補を置けなくなるため、低音の第2倍音を f0 と誤認する経路自体が塞がれる。
 
-### 4. 中央値フィルタ (7 フレーム)
+### 4. フレーム間隔 `hop_length=256`
 
-フレーム単位の推定は、発音の立ち上がりや息継ぎの前後で単発の外れ値を生じる。窓幅 7 の中央値フィルタは、3 フレーム (約 70 ms) 以下の孤立した誤りを除去する一方、実際の note 境界は保存する。平均値フィルタでは境界が鈍るため中央値を用いている。
+1 フレームの時間は hop/sr 秒である。256 / 22050 ≈ 11.6 ms。以前は 512 (約 23.2 ms) を用いていたが、合成音の 16 分音符音階で測ると、512 では 180 BPM 以上で音が取りこぼされた (8 音中 7 音)。256 に下げると計測範囲の上限 200 BPM まで正しく取れた。速い音符 1 音に入るフレーム数が倍になるためである。中央値フィルタの窓幅調整では改善しなかった。
 
-### 5. 半音への量子化
+### 5. 中央値フィルタと半音への量子化
 
-Hz から MIDI 番号への変換は
+フレーム単位の推定は、発音の立ち上がりや息継ぎの前後で単発の外れ値を生じる。窓幅 7 の中央値フィルタがこれを除去する。Hz から MIDI 番号への変換は `p = 69 + 12 * log2(f / 440)` で、最近傍の整数に丸める。半音は 100 cents 幅を持ち、トランペットのビブラートは概ね ±40 cents 以内に収まるため、丸め処理がそのままビブラートの吸収として機能する。
 
-```
-p = 69 + 12 * log2(f / 440)
-```
+### 6. 音の区切り（run-length + 無音区切り）
 
-である。これを最近傍の整数に丸める。半音は 100 cents 幅を持つのに対し、トランペットのビブラートの振れ幅は概ね ±40 cents 以内に収まるため、丸め処理がそのままビブラートの吸収として機能する。
+同一ピッチが連続するフレーム列を 1 つの note とする。ただし音高が変わらない同音連打は、これだけでは 1 音に繋がってしまう。そこで RMS（短時間エネルギー）が閾値 (-40 dB) を下回る谷を検出し、その立ち上がりで note を強制的に分割する。音量がほぼ一定のビブラートやロングトーンには谷が生じないため、分割されない。
 
-### 6. run-length segmentation と後処理
+当初は SuperFlux (Böck & Widmer, 2013) による onset 検出を主軸に予定していたが、合成音で評価したところ、無音を挟む同音連打に対しては RMS の谷による区切りの方が頑健だった。SuperFlux の実装は `onset.py` に残してあり、無音のない連打などの補助に使える。この経緯は `docs/development-log.md` に記録している。
 
-同一ピッチが連続するフレーム列を 1 つの note とする。その後、
+### 7. リズム量子化（BPM 入力時）
 
-- 同一ピッチの note が 30 ms 未満の間隙で隣接する場合は結合する（タンギングによる瞬断であり、休符ではない）
-- 50 ms 未満の note は除去する
-- pYIN が報告する voicing probability の平均が 0.3 未満の note は除去する（暗騒音・息の音・減衰の裾）
+BPM を $T$、1 拍の長さを $\Delta = 60/T$ 秒、1 拍の分割数を $q$ とすると、grid は $g_k = t_0 + k(\Delta/q)$ である。位相 $t_0$ は未知なので発音時刻の列から推定する。発音時刻を grid 間隔で割った余りは周期 $\Delta/q$ を持つ循環量であり、単純平均は周期の境目で破綻するため、円周平均 (circular mean) で推定する。各 note の発音時刻は最も近い grid 点に割り当てる。
 
-最後の判定は自前の閾値ではなく推定器自身の確信度を用いている点が要点である。実際に、サンプル音源の末尾に現れていた確信度 0.01 の 4 つの偽検出はこの処理で除去された。
+$t_0$ は「録音開始のずれ」と「奏者の系統的なずれ」の和であり、両者は分離できない。また $t_0$ は grid 間隔ぶんの不定性を持つため、小節内の絶対位置（アウフタクトなど）は推定せず、開始位置をユーザー入力として与える。
+
+出力 MIDI には `set_tempo`（入力 BPM）と `time_signature`（入力拍子）を書き込む。`TICKS_PER_BEAT` は 480、grid 1 ステップは `480/q` tick（q=4 で 120 tick）に対応する。
 
 ## 技術選定
 
 | 層 | 採用 | 理由 |
 |---|---|---|
 | 信号処理 | librosa (pYIN) | 上記のとおり。実装が読める規模であること |
-| API | FastAPI | 型ヒントからの自動バリデーションと OpenAPI 生成。ASGI で音声処理中も他リクエストを阻害しない |
+| API | FastAPI | 型ヒントからの自動バリデーションと OpenAPI 生成 |
 | MIDI | mido | 依存が軽く、MIDI のイベント構造をそのまま扱えるため学習目的に適する |
 | フロント | Vanilla JS + Canvas | 現時点では React を導入する必然性がない。piano roll の描画は Canvas API で完結する |
 | パッケージ管理 | uv | 解決が高速で、`uv run` により仮想環境の明示的な activate が不要 |
 
-フロントエンドは React + TypeScript への移行を予定しているが、「採用理由を説明できない技術は入れない」という方針のもと、状態管理が単純な現段階では導入していない。
+> 注: API は現状、解析中に同じワーカーの他リクエスト（`/api/health` を含む）を待たせる。重い同期処理を `async` エンドポイント内で直接呼んでいるためで、非同期化は後続の課題とする。
+
+## 評価
+
+`eval/` に評価の土台を置く。mir_eval を用いて onset F1（許容 ±50 ms）、音高込みの note F1、量子化後の
+「音高・開始位置・長さ」の完全一致率を算出する。合成音（16 分音符音階・同音連打・ロングトーン・
+ビブラート）は正解が既知で、決定的に検証できる。
+
+```bash
+uv run python -m eval.run --synthetic          # 合成音で評価
+uv run python -m eval.run --data eval/data      # 実録音で評価（正解 JSON が必要）
+```
+
+合成音での現状: 16 分音符音階 (80–140 BPM) と同音連打 (4 打) は量子化後に完全一致し、ロングトーンと
+ビブラートは分割されない。実録音の評価条件と数値は、録音が揃い次第 `eval/` に追記する。
 
 ## 既知の制約
 
 - **単旋律のみ。** 和音を入力した場合、pYIN は最も優勢な 1 音のみを返す。
-- **AAC (.m4a) 非対応。** デコードは libsndfile (soundfile) が担うが、AAC はその対応形式に含まれない。librosa 1.0 で audioread フォールバックが削除されたため、自動的な代替経路も存在しない。将来的には API 側で ffmpeg による正規化層を設ける。
-- **拍・調の推定を行わない。** 出力は絶対時刻の note 列であり、小節線や音価は持たない。五線譜表示ではなく piano roll を採用しているのはこのためである。
-- **定量評価が未実装。** 現状の検証は聴感と目視による。
+- **AAC (.m4a) 非対応。** デコードは libsndfile (soundfile) が担うが、AAC はその対応形式に含まれない。librosa 1.0 で audioread フォールバックが削除されたため、自動的な代替経路も存在しない。
+- **テンポ・拍子は推定しない。** ユーザー入力として与える。BPM を与えなければ量子化せず絶対時刻の note 列を出力する。
+- **無音のないレガート連打は分割できない。** 区切りが RMS の谷に依存するため、音量が落ちない連打は 1 音になる。
+- **3 連符・swing 未対応。** grid は拍ごとに分割数を変えられる構造にしてあり、将来の拡張に備えている。
 
 ## 今後
 
-1. mir_eval による評価パイプライン（onset F1 / raw pitch accuracy）の整備
-2. ffmpeg による入力形式の正規化
-3. 拍推定と音価の量子化、五線譜 (VexFlow) 表示
-4. React + TypeScript への移行、Docker 化、AWS へのデプロイ
+1. 実録音での評価と、評価条件・数値の公開
+2. ffmpeg による入力形式の正規化（m4a 対応）
+3. 3 連符・swing への対応
+4. API の非同期化、CI (ruff / pytest)、Docker 化
+5. 五線譜表示、React + TypeScript への移行、デプロイ
 
 ## 構成
 
@@ -135,16 +157,23 @@ p = 69 + 12 * log2(f / 440)
 src/amt_app/
   audio.py     音声の読み込み
   f0.py        pYIN による f0 推定
+  onset.py     RMS 無音区切りと SuperFlux onset
   notes.py     f0 系列 -> note 列への分割
+  meter.py     BPM / 拍子 / 開始位置
+  grid.py      リズム量子化（t0 推定・grid 割り当て）
   midi.py      MIDI シリアライズ
   pipeline.py  上記を繋ぐ transcribe()
   cli.py       コマンドライン入口
   api.py       FastAPI
 web/index.html フロントエンド
+eval/          評価の土台（mir_eval・合成音・スコア記録）
 tests/         pytest（合成音による決定的テスト）
+docs/          decisions.md（手法選択の記録）, development-log.md（開発の経緯）
 ```
 
 ## 参考文献
 
 - M. Mauch and S. Dixon, "pYIN: A fundamental frequency estimator using probabilistic threshold distributions," *ICASSP*, 2014.
 - A. de Cheveigné and H. Kawahara, "YIN, a fundamental frequency estimator for speech and music," *JASA*, 111(4), 2002.
+- S. Böck and G. Widmer, "Maximum Filter Vibrato Suppression for Onset Detection," *DAFx*, 2013.
+- K. V. Mardia and P. E. Jupp, *Directional Statistics*, Wiley, 1999.

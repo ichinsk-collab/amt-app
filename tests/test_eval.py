@@ -61,3 +61,18 @@ def test_repeated_quarters_generator_has_four_notes():
     _, ref = synth.repeated_quarters(120.0, n=4, gap=0.05)
     assert len(ref.notes) == 4
     assert {n.pitch for n in ref.notes} == {69}
+
+
+def test_run_references_skips_missing_audio(tmp_path):
+    """The data runner must not crash when a reference's audio is absent."""
+    import json
+
+    from eval.run import run_references
+
+    (tmp_path / "r.json").write_text(json.dumps({
+        "audio": "does_not_exist.wav", "bpm": 120.0,
+        "time_signature": [4, 4], "q": 4,
+        "notes": [{"pitch": 60, "start": 0.0, "duration": 0.5}],
+    }), encoding="utf-8")
+    out = run_references(tmp_path)
+    assert out == {"references": {}}
