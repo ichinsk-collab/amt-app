@@ -48,6 +48,15 @@
   .scroll{max-height:280px;overflow:auto}
   footer{margin-top:32px;color:var(--muted);font-size:12px}
   code{background:#0d0f15;padding:1px 5px;border-radius:4px}
+  .rcheck{display:flex;align-items:center;gap:8px;cursor:pointer}
+  .rcheck input{width:16px;height:16px}
+  .rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:14px}
+  .rgrid label{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--muted);
+    letter-spacing:.04em}
+  .rgrid input{font:inherit;padding:7px 9px;border-radius:6px;border:1px solid var(--line);
+    background:#0d0f15;color:var(--fg)}
+  .rgrid input:focus{outline:none;border-color:var(--accent-dim)}
+  .rnote{display:block;margin-top:12px;color:var(--muted)}
   [hidden]{display:none!important}
 </style>
 </head>
@@ -63,6 +72,20 @@
     <strong>ファイルを選択</strong>、またはここにドラッグ＆ドロップ
     <small>WAV / FLAC / OGG / MP3（m4a は非対応）・単旋律・20 MB まで</small>
   </label>
+
+  <div class="panel" id="rhythm">
+    <h2>リズム量子化（任意）</h2>
+    <div class="body">
+      <label class="rcheck"><input type="checkbox" id="q-enable"> BPM を指定して譜割りを量子化する</label>
+      <div class="rgrid" id="q-fields" hidden>
+        <label>BPM（四分音符）<input type="number" id="q-bpm" min="1" step="1" value="120"></label>
+        <label>拍子<input type="text" id="q-ts" value="4/4" placeholder="4/4"></label>
+        <label>開始位置（拍）<input type="number" id="q-start" step="0.25" value="0"></label>
+        <label>1拍の分割<input type="number" id="q-sub" min="1" step="1" value="4"></label>
+      </div>
+      <small class="rnote">未チェックのときは量子化せず、従来どおりの出力になる。</small>
+    </div>
+  </div>
   <div class="status" id="status"></div>
 
   <div class="panel" id="result" hidden>
@@ -105,6 +128,22 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const drop = $('drop'), fileInput = $('file'), statusEl = $('status');
+
+// Rhythm-quantisation inputs: show the fields only when enabled.
+$('q-enable').addEventListener('change', () => {
+  $('q-fields').hidden = !$('q-enable').checked;
+});
+
+function quantiseParams() {
+  if (!$('q-enable').checked) return '';
+  const p = new URLSearchParams({
+    bpm: $('q-bpm').value,
+    time_signature: $('q-ts').value || '4/4',
+    start_beat: $('q-start').value || '0',
+    subdivisions: $('q-sub').value || '4',
+  });
+  return '?' + p.toString();
+}
 const canvas = $('roll'), ctx = canvas.getContext('2d');
 let notes = [], duration = 0, audio = null, midiB64 = null, raf = null;
 
@@ -132,7 +171,7 @@ async function upload(file) {
   fd.append('file', file);
   const t0 = performance.now();
   try {
-    const res = await fetch('/api/transcribe', { method: 'POST', body: fd });
+    const res = await fetch('/api/transcribe' + quantiseParams(), { method: 'POST', body: fd });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: res.statusText }));
       throw new Error(err.detail || `HTTP ${res.status}`);
