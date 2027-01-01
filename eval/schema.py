@@ -54,6 +54,9 @@ class Reference:
     time_signature: tuple[int, int] = (4, 4)
     start_beat: float = 0.0
     q: int = 4
+    #: Key signature as a circle-of-fifths count (sharps positive, flats
+    #: negative). E.g. Eb major = -3, G major / E minor = +1, C major = 0.
+    fifths: int = 0
     source_path: Path | None = field(default=None, compare=False)
 
     @classmethod
@@ -67,6 +70,7 @@ class Reference:
             time_signature=(int(ts[0]), int(ts[1])),
             start_beat=float(d.get("start_beat", 0.0)),
             q=int(d.get("q", 4)),
+            fifths=int(d.get("fifths", 0)),
             source_path=source_path,
         )
 
@@ -83,6 +87,7 @@ class Reference:
             "time_signature": list(self.time_signature),
             "start_beat": self.start_beat,
             "q": self.q,
+            "fifths": self.fifths,
             "notes": [
                 {"pitch": n.pitch, "start": round(n.start, 6),
                  "duration": round(n.duration, 6)}

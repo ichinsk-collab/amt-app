@@ -1,0 +1,21 @@
+{
+  "_note": "実録音2本の評価結果。録音は既存曲の演奏のため、音声・正解・楽譜画像はこのリポジトリに含めない。曲名は匿名化した（recording_a / recording_b）。数値の読み方は docs/development-log.md を参照（正解側のタイミングずれを含む『楽譜の復元度』の指標）。",
+  "references": {
+    "recording_a": {
+      "onset": {"f1": 0.736, "precision": 0.736, "recall": 0.736},
+      "note": {"f1": 0.681, "precision": 0.681, "recall": 0.681},
+      "exact_match_rate": 0.361,
+      "n_ref": 144,
+      "n_pred": 144,
+      "meta": {"bpm": 174.0, "time_signature": [4, 4]}
+    },
+    "recording_b": {
+      "onset": {"f1": 0.840, "precision": 0.893, "recall": 0.794},
+      "note": {"f1": 0.808, "precision": 0.858, "recall": 0.763},
+      "exact_match_rate": 0.336,
+      "n_ref": 262,
+      "n_pred": 233,
+      "meta": {"bpm": 206.8, "time_signature": [2, 2], "tempo": "variable"}
+    }
+  }
+}
