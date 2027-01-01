@@ -20,8 +20,17 @@ from amt_app.meter import Meter
 
 # MusicXML "divisions" = grid steps per quarter note. With q=4 one quarter
 # note is 4 grid steps, so divisions = q.
-_STEP_NAMES = ["C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B"]
-_ALTER = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0]
+
+# Black-key spelling. For each pitch class 0..11, (step, alter) when the key
+# signature favours sharps vs flats. White keys are identical either way.
+_SHARP_SPELL = [
+    ("C", 0), ("C", 1), ("D", 0), ("D", 1), ("E", 0), ("F", 0),
+    ("F", 1), ("G", 0), ("G", 1), ("A", 0), ("A", 1), ("B", 0),
+]
+_FLAT_SPELL = [
+    ("C", 0), ("D", -1), ("D", 0), ("E", -1), ("E", 0), ("F", 0),
+    ("G", -1), ("G", 0), ("A", -1), ("A", 0), ("B", -1), ("B", 0),
+]
 
 # Power-of-two note figures in grid steps (q=4): 16th=1, 8th=2, quarter=4, ...
 _TYPE_BY_STEPS = {
@@ -29,10 +38,21 @@ _TYPE_BY_STEPS = {
 }
 
 
-def _pitch_xml(midi: int) -> str:
-    step = _STEP_NAMES[midi % 12]
-    alter = _ALTER[midi % 12]
+def _spell(midi: int, fifths: int) -> tuple[str, int, int]:
+    """Return (step, alter, octave) for a MIDI number, spelled to match the
+    key signature. Flat keys (fifths < 0) spell black keys as flats; sharp
+    or neutral keys spell them as sharps."""
+    pc = midi % 12
+    step, alter = (_FLAT_SPELL if fifths < 0 else _SHARP_SPELL)[pc]
+    # Octave must follow the spelled step: e.g. Cb belongs to the octave
+    # below its MIDI octave, B# to the one above. None of our spellings
+    # cross that boundary (no Cb/B#), so the plain MIDI octave is correct.
     octave = midi // 12 - 1
+    return step, alter, octave
+
+
+def _pitch_xml(midi: int, fifths: int) -> str:
+    step, alter, octave = _spell(midi, fifths)
     alter_xml = f"<alter>{alter}</alter>" if alter else ""
     # The step/alter/octave must be wrapped in <pitch>; without it a reader
     # ignores the pitch and falls back to a default (verovio drew every note
@@ -52,7 +72,8 @@ def _decompose(steps: int) -> list[int]:
     return out or [1]
 
 
-def _note_xml(midi: int | None, steps: int, *, tie_from=False, tie_to=False) -> str:
+def _note_xml(midi: int | None, steps: int, fifths: int, *,
+              tie_from=False, tie_to=False) -> str:
     """One note (midi given) or rest (midi None), possibly split+tied."""
     chunks = _decompose(steps)
     parts = []
@@ -67,7 +88,7 @@ def _note_xml(midi: int | None, steps: int, *, tie_from=False, tie_to=False) -> 
             if tie_to or not last:
                 ties += '<tie type="start"/>'
                 notations.append('<tied type="start"/>')
-        body = ("<rest/>" if midi is None else _pitch_xml(midi))
+        body = ("<rest/>" if midi is None else _pitch_xml(midi, fifths))
         note_type = _TYPE_BY_STEPS.get(figure, "16th")
         notat_xml = (f"<notations>{''.join(notations)}</notations>"
                      if notations else "")
@@ -79,11 +100,12 @@ def _note_xml(midi: int | None, steps: int, *, tie_from=False, tie_to=False) -> 
 
 
 def quantized_to_musicxml(notes: Sequence[QuantizedNote], meter: Meter,
-                          *, title: str = "") -> str:
+                          *, title: str = "", fifths: int = 0) -> str:
     """Build a single-part MusicXML string from quantised notes.
 
     Notes are placed by k_start; gaps become rests; each measure holds
-    (numerator * q * 4 / denominator) grid steps.
+    (numerator * q * 4 / denominator) grid steps. ``fifths`` is the key
+    signature (circle-of-fifths count) and drives accidental spelling.
     """
     num, den = meter.time_signature
     q = meter.q
@@ -114,7 +136,8 @@ def quantized_to_musicxml(notes: Sequence[QuantizedNote], meter: Meter,
             take = min(room, remaining)
             tie_from = take < length and remaining < length
             tie_to = take < remaining
-            measures[-1].append(_note_xml(midi, take, tie_from=tie_from, tie_to=tie_to))
+            measures[-1].append(
+                _note_xml(midi, take, fifths, tie_from=tie_from, tie_to=tie_to))
             pos += take
             remaining -= take
             # On crossing a measure boundary, open the next measure.
@@ -129,7 +152,7 @@ def quantized_to_musicxml(notes: Sequence[QuantizedNote], meter: Meter,
         attr = ""
         if i == 1:
             attr = (f"<attributes><divisions>{q}</divisions>"
-                    f"<key><fifths>0</fifths></key>"
+                    f"<key><fifths>{fifths}</fifths></key>"
                     f"<time><beats>{num}</beats><beat-type>{den}</beat-type></time>"
                     f"<clef><sign>G</sign><line>2</line></clef></attributes>")
         measure_xml.append(f'<measure number="{i}">{attr}{"".join(m)}</measure>')

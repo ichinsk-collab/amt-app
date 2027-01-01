@@ -53,9 +53,10 @@ def main() -> int:
     from amt_app.pipeline import transcribe
     result = transcribe(_wav_bytes(y.astype("float32")), meter=meter)
 
-    pred_xml = quantized_to_musicxml(result.quantized, meter, title=f"{name} (app)")
+    pred_xml = quantized_to_musicxml(result.quantized, meter, title=f"{name} (app)",
+                                     fifths=ref.fifths)
     ref_xml = quantized_to_musicxml(_ref_to_quantized(ref, meter), meter,
-                                    title=f"{name} (reference)")
+                                    title=f"{name} (reference)", fifths=ref.fifths)
 
     out_pred = HERE / "data" / f"{name}_app.svg"
     out_ref = HERE / "data" / f"{name}_ref.svg"
