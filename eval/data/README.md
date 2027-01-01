@@ -34,3 +34,8 @@ uv run python -m eval.run --data eval/data
 
 `*.wav` 等の音声と `*.json` はコミットしてよい（.gitignore の対象外）。容量が大きい場合は
 git LFS の利用を検討する。
+
+## 収録データの注意
+
+- `happy_tears.json` の音高は譜面に基づく。録音には演奏ミスが約 9 音（14・36・47 小節目）含まれ、
+  その箇所では正しい検出も不一致として数えられる。
