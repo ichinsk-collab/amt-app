@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from amt_app.meter import Meter
 from amt_app.pipeline import transcribe
 
 from . import synth
@@ -68,10 +69,20 @@ def run_references(data_dir: str | Path) -> dict:
     for ref_path in sorted(data_dir.glob("*.json")):
         ref = Reference.load(ref_path)
         audio_path = (ref_path.parent / ref.audio).resolve()
+        if not audio_path.exists():
+            print(f"  skip {ref_path.name}: audio not found ({ref.audio})")
+            continue
         y, _sr = sf.read(audio_path, dtype="float32")
         if y.ndim > 1:
             y = y.mean(axis=1)
-        result = transcribe(y)
+        # Quantise when the reference carries a BPM, so the exact-match rate
+        # is computed on the app's own quantisation, not just the scorer's.
+        meter = (
+            Meter(bpm=ref.bpm, time_signature=ref.time_signature,
+                  start_beat=ref.start_beat, q=ref.q)
+            if ref.bpm is not None else None
+        )
+        result = transcribe(_wav_bytes(y), meter=meter)
         scores = score(result.notes, ref)
         results[ref_path.stem] = scores.to_dict()
     return {"references": results}
