@@ -6,7 +6,8 @@ import argparse
 from pathlib import Path
 
 from .f0 import FMAX, FMIN, HOP_LENGTH
-from .midi import notes_to_midi
+from .meter import Meter, MeterError
+from .midi import notes_to_midi, quantized_notes_to_midi
 from .pipeline import transcribe
 
 
@@ -22,7 +23,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hop-length", type=int, default=HOP_LENGTH)
     parser.add_argument("--min-duration", type=float, default=0.05)
     parser.add_argument("--min-confidence", type=float, default=0.3)
+    # Rhythm quantisation inputs. Without --bpm the output is unquantised
+    # (legacy behaviour).
+    parser.add_argument("--bpm", type=float, default=None,
+                        help="quarter-note BPM; enables rhythm quantisation")
+    parser.add_argument("--time-signature", default="4/4",
+                        help="time signature, e.g. 4/4 (used only with --bpm)")
+    parser.add_argument("--start-beat", type=float, default=0.0,
+                        help="onset of bar 1 in beats (anacrusis; used with --bpm)")
+    parser.add_argument("--subdivisions", type=int, default=4,
+                        help="grid subdivisions per beat (4 = 16th-note grid)")
     args = parser.parse_args(argv)
+
+    meter: Meter | None = None
+    if args.bpm is not None:
+        try:
+            num, den = Meter.parse_time_signature(args.time_signature)
+            meter = Meter(bpm=args.bpm, time_signature=(num, den),
+                          start_beat=args.start_beat, q=args.subdivisions)
+        except MeterError as exc:
+            parser.error(str(exc))
 
     result = transcribe(
         args.input,
@@ -31,6 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         hop_length=args.hop_length,
         min_duration=args.min_duration,
         min_confidence=args.min_confidence,
+        meter=meter,
     )
 
     print(f"{args.input}  ({result.duration:.2f} s, analysed in {result.elapsed:.2f} s)")
@@ -44,8 +65,13 @@ def main(argv: list[str] | None = None) -> int:
 
     out = args.output or args.input.with_suffix(".mid")
     out.parent.mkdir(parents=True, exist_ok=True)
-    notes_to_midi(result.notes).save(out)
-    print(f"\nwrote {out}")
+    if meter is not None and result.quantized is not None:
+        quantized_notes_to_midi(result.quantized, meter).save(out)
+        print(f"\nquantised at {meter.bpm:g} BPM {meter.time_signature[0]}/"
+              f"{meter.time_signature[1]} (t0={result.t0:.3f}s)")
+    else:
+        notes_to_midi(result.notes).save(out)
+    print(f"wrote {out}")
     return 0
 
 
