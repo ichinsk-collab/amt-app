@@ -23,5 +23,11 @@ out/
 *.mid
 !docs/*.mid
 
+# Real-recording evaluation data (existing-song performances): keep it out
+# of the repo. Only eval/data/README.md and example.json are tracked.
+eval/data/*
+!eval/data/README.md
+!eval/data/example.json
+
 Claude outputs/
 *.m4a
