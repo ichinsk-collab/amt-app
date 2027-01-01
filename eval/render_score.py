@@ -43,10 +43,11 @@ def _svg(xml: str, out: Path) -> None:
     # reliable artifact to view.
     try:
         import cairosvg
-        cairosvg.svg2png(bytestring=svg.encode("utf-8"),
-                         write_to=str(out.with_suffix(".png")), output_width=2200)
-    except Exception as exc:  # cairosvg is optional dev tooling
-        print(f"  (png skipped: {exc})")
+    except ImportError:
+        print("  (png skipped: cairosvg not installed)")
+        return
+    cairosvg.svg2png(bytestring=svg.encode("utf-8"),
+                     write_to=str(out.with_suffix(".png")), output_width=2200)
 
 
 def main() -> int:
