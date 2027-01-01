@@ -36,7 +36,17 @@ def _svg(xml: str, out: Path) -> None:
     tk = verovio.toolkit()
     tk.setOptions({"pageWidth": 2200, "scale": 40, "adjustPageHeight": True})
     tk.loadData(xml)
-    out.write_text(tk.renderToSVG(1), encoding="utf-8")
+    svg = tk.renderToSVG(1)
+    out.write_text(svg, encoding="utf-8")
+    # Also write a PNG: verovio SVG uses SMuFL font glyphs that some browsers
+    # fail to resolve (accidentals go missing), so a rasterised PNG is the
+    # reliable artifact to view.
+    try:
+        import cairosvg
+        cairosvg.svg2png(bytestring=svg.encode("utf-8"),
+                         write_to=str(out.with_suffix(".png")), output_width=2200)
+    except Exception as exc:  # cairosvg is optional dev tooling
+        print(f"  (png skipped: {exc})")
 
 
 def main() -> int:

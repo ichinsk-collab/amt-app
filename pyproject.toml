@@ -25,6 +25,7 @@ dev = [
     "mir_eval>=0.8",
     "httpx2>=2.18",
     "verovio>=6.5",
+    "cairosvg>=2.7",
 ]
 
 [project.scripts]
