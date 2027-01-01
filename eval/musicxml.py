@@ -1,0 +1,143 @@
+"""Minimal MusicXML export for quantised notes (confirmation/demo tooling).
+
+This lives in eval/ on purpose: it is a throwaway helper to eyeball the
+transcription as a staff, not part of the app. It converts a list of
+QuantizedNote (grid indices) plus a Meter into MusicXML, filling rests so
+every measure is complete, then verovio renders it to SVG.
+
+Only the subset of MusicXML needed for a single monophonic part is
+emitted. Durations are whole numbers of grid steps; note/rest values that
+are not a single power-of-two figure are split and tied.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from xml.sax.saxutils import escape
+
+from amt_app.grid import QuantizedNote
+from amt_app.meter import Meter
+
+# MusicXML "divisions" = grid steps per quarter note. With q=4 one quarter
+# note is 4 grid steps, so divisions = q.
+_STEP_NAMES = ["C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B"]
+_ALTER = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0]
+
+# Power-of-two note figures in grid steps (q=4): 16th=1, 8th=2, quarter=4, ...
+_TYPE_BY_STEPS = {
+    1: "16th", 2: "eighth", 4: "quarter", 8: "half", 16: "whole",
+}
+
+
+def _pitch_xml(midi: int) -> str:
+    step = _STEP_NAMES[midi % 12]
+    alter = _ALTER[midi % 12]
+    octave = midi // 12 - 1
+    alter_xml = f"<alter>{alter}</alter>" if alter else ""
+    return f"<step>{step}</step>{alter_xml}<octave>{octave}</octave>"
+
+
+def _decompose(steps: int) -> list[int]:
+    """Greedy split of a length (in grid steps) into power-of-two figures."""
+    figures = sorted(_TYPE_BY_STEPS, reverse=True)
+    out: list[int] = []
+    remaining = steps
+    for f in figures:
+        while remaining >= f:
+            out.append(f)
+            remaining -= f
+    return out or [1]
+
+
+def _note_xml(midi: int | None, steps: int, *, tie_from=False, tie_to=False) -> str:
+    """One note (midi given) or rest (midi None), possibly split+tied."""
+    chunks = _decompose(steps)
+    parts = []
+    for idx, figure in enumerate(chunks):
+        first, last = idx == 0, idx == len(chunks) - 1
+        ties = ""
+        notations = []
+        if midi is not None:
+            if tie_from or not first:
+                ties += '<tie type="stop"/>'
+                notations.append('<tied type="stop"/>')
+            if tie_to or not last:
+                ties += '<tie type="start"/>'
+                notations.append('<tied type="start"/>')
+        body = ("<rest/>" if midi is None else _pitch_xml(midi))
+        note_type = _TYPE_BY_STEPS.get(figure, "16th")
+        notat_xml = (f"<notations>{''.join(notations)}</notations>"
+                     if notations else "")
+        parts.append(
+            f"<note>{body}<duration>{figure}</duration>{ties}"
+            f"<type>{note_type}</type>{notat_xml}</note>"
+        )
+    return "".join(parts)
+
+
+def quantized_to_musicxml(notes: Sequence[QuantizedNote], meter: Meter,
+                          *, title: str = "") -> str:
+    """Build a single-part MusicXML string from quantised notes.
+
+    Notes are placed by k_start; gaps become rests; each measure holds
+    (numerator * q * 4 / denominator) grid steps.
+    """
+    num, den = meter.time_signature
+    q = meter.q
+    steps_per_measure = num * q * 4 // den
+
+    # Shift so the first event sits at grid 0 of bar 1 using start_beat.
+    offset = round(meter.start_beat * q)
+    events = sorted(notes, key=lambda n: n.k_start)
+
+    # Build a flat timeline of (k, midi_or_None, length) with rests.
+    timeline: list[tuple[int, int | None, int]] = []
+    cursor = 0
+    for n in events:
+        k = n.k_start - (events[0].k_start - offset)
+        if k > cursor:
+            timeline.append((cursor, None, k - cursor))
+        length = max(n.k_length, 1)
+        timeline.append((k, n.pitch, length))
+        cursor = k + length
+
+    # Split events at measure boundaries, tying across.
+    measures: list[list[str]] = [[]]
+    pos = 0
+    for _, midi, length in timeline:
+        remaining = length
+        while remaining > 0:
+            room = steps_per_measure - (pos % steps_per_measure)
+            take = min(room, remaining)
+            tie_from = take < length and remaining < length
+            tie_to = take < remaining
+            measures[-1].append(_note_xml(midi, take, tie_from=tie_from, tie_to=tie_to))
+            pos += take
+            remaining -= take
+            # On crossing a measure boundary, open the next measure.
+            if pos % steps_per_measure == 0 and pos // steps_per_measure >= len(measures):
+                measures.append([])
+    # Drop a trailing empty measure.
+    if measures and not measures[-1]:
+        measures.pop()
+
+    measure_xml = []
+    for i, m in enumerate(measures, start=1):
+        attr = ""
+        if i == 1:
+            attr = (f"<attributes><divisions>{q}</divisions>"
+                    f"<key><fifths>0</fifths></key>"
+                    f"<time><beats>{num}</beats><beat-type>{den}</beat-type></time>"
+                    f"<clef><sign>G</sign><line>2</line></clef></attributes>")
+        measure_xml.append(f'<measure number="{i}">{attr}{"".join(m)}</measure>')
+
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" '
+        '"http://www.musicxml.org/dtds/partwise.dtd">'
+        '<score-partwise version="3.1">'
+        f'<work><work-title>{escape(title)}</work-title></work>'
+        '<part-list><score-part id="P1"><part-name>Trumpet</part-name></score-part></part-list>'
+        f'<part id="P1">{"".join(measure_xml)}</part>'
+        '</score-partwise>'
+    )
