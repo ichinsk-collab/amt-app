@@ -34,7 +34,10 @@ def _pitch_xml(midi: int) -> str:
     alter = _ALTER[midi % 12]
     octave = midi // 12 - 1
     alter_xml = f"<alter>{alter}</alter>" if alter else ""
-    return f"<step>{step}</step>{alter_xml}<octave>{octave}</octave>"
+    # The step/alter/octave must be wrapped in <pitch>; without it a reader
+    # ignores the pitch and falls back to a default (verovio drew every note
+    # as E).
+    return f"<pitch><step>{step}</step>{alter_xml}<octave>{octave}</octave></pitch>"
 
 
 def _decompose(steps: int) -> list[int]:
